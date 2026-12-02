@@ -107,7 +107,7 @@ final class SynthEngine {
         guard let slot = voices.firstIndex(where: { !$0.active }) ?? voices.indices.min(by: { voices[$0].remaining < voices[$1].remaining }) else { return }
         var v = Voice()
         v.active = true; v.kind = kind
-        let f = midiToFrequency(midi)
+        let f = midiToFrequency(Double(midi))
         v.inc = f / sampleRate
         v.remaining = max(durationSamples, Int(0.05 * sampleRate))
         v.gain = Float(velocity) * (kind == .bass ? 0.35 : kind == .click ? 0.5 : kind == .melody ? 0.3 : 0.22)

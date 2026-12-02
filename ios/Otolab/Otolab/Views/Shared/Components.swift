@@ -104,3 +104,6 @@ struct Footnote: View {
 extension View {
     func sectionTitle() -> some View { font(.title2.bold()).frame(maxWidth: .infinity, alignment: .leading) }
 }
+
+/// JazzCore also exports a `Section`; keep the SwiftUI one in type positions.
+typealias Section = SwiftUI.Section
