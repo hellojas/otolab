@@ -324,6 +324,15 @@ It's a static page — no build step.
 
 Chrome or Edge for Web MIDI; everything else works in any modern browser.
 
+## iPhone / iPad app
+
+A native companion lives in [`ios/`](ios/README.md): a SwiftUI + SwiftData
+practice app (three-mode player over any changes, computed target tones,
+one-variable progression with a change log, spaced review, safety gates,
+a week planner, onboarding assessment, iReal Pro / MusicXML import). The
+musical and scheduling logic is a Linux-testable Swift package, `ios/JazzCore`.
+Build with XcodeGen + Xcode 15.3+; see `ios/README.md`.
+
 ## Why YouTube and not Spotify?
 
 Spotify's Web Playback SDK requires Premium auth and still doesn't expose the
