@@ -1,6 +1,6 @@
 # wick fire report
 
-Run window: 21:25:59 → 21:39:28 (13.5 min wall) · 20 tool calls · 0 subagent dispatches · 37 model turns
+Run window: 21:25:59 → 21:45:46 (19.8 min wall) · 35 tool calls · 0 subagent dispatches · 65 model turns
 
 ## Subagents
 
@@ -12,19 +12,20 @@ Run window: 21:25:59 → 21:39:28 (13.5 min wall) · 20 tool calls · 0 subagent
 
 | model | in | out | cache read | cache write | est. API-rate $ |
 |---|---|---|---|---|---|
-| claude-opus-4-6 | 61 | 122.1k | 3626.0k | 452.9k | $23.09 |
+| claude-opus-4-6 | 105 | 202.5k | 7624.6k | 530.3k | $36.57 |
 
-**Total est. API-rate spend: $23.09** (reference only — subscription auth bills your plan, not this figure; on the programmatic credit lane this approximates real draw)
+**Total est. API-rate spend: $36.57** (reference only — subscription auth bills your plan, not this figure; on the programmatic credit lane this approximates real draw)
 
 ## Tool latency profile
 
 | tool | calls | total | mean |
 |---|---|---|---|
 | WebSearch | 4 | 23s | 5.7s |
-| Bash | 5 | 8s | 1.6s |
-| mcp__claude-artifacts__publish_files | 2 | 3s | 1.7s |
+| mcp__claude-artifacts__publish_files | 3 | 15s | 5.1s |
+| Bash | 9 | 13s | 1.5s |
+| Edit | 10 | 1s | 0.1s |
 | mcp__claude-artifacts__guide | 2 | 1s | 0.3s |
-| Edit | 5 | 0s | 0.1s |
+| Read | 5 | 0s | 0.1s |
 | Write | 1 | 0s | 0.1s |
 | ToolSearch | 1 | 0s | 0.1s |
 
