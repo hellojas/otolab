@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover">
+<title>MIDI Senses — LED Piano Visualizer</title>
+<meta name="claude:search" content="MIDI LED piano key visualizer for Yamaha P515 and Xkey controllers. Five visual modes: neon LED strip, waterfall piano roll, particle fireworks, radial pulse rings, and aurora wave. Connects via Web MIDI API. Demo mode simulates playing. Screen-based visualization for TV or laptop display.">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:#000;font-family:'SF Pro Display','Segoe UI',system-ui,-apple-system,sans-serif;color:#e0e0e0}
+canvas{display:block;position:fixed;inset:0;width:100%;height:100%}
+#vignette{position:fixed;inset:0;background:radial-gradient(ellipse at center,transparent 40%,rgba(0,0,0,0.6) 100%);pointer-events:none;z-index:1}
+#hud{position:fixed;top:0;left:0;right:0;z-index:10;pointer-events:none}
+#panel{pointer-events:auto;margin:16px;padding:16px 20px;background:rgba(10,10,20,0.75);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,0.08);border-radius:14px;max-width:460px;display:flex;flex-direction:column;gap:10px;transition:opacity 0.3s,transform 0.3s}
+#panel.hidden{opacity:0;transform:translateY(-20px);pointer-events:none}
+#brand{font-size:11px;letter-spacing:4px;text-transform:uppercase;color:rgba(255,255,255,0.4);font-weight:600}
+#modes{display:flex;gap:6px;flex-wrap:wrap}
+.mbtn{padding:7px 14px;border:1px solid rgba(255,255,255,0.12);border-radius:8px;background:rgba(255,255,255,0.04);color:rgba(255,255,255,0.6);font-size:12px;font-weight:500;cursor:pointer;transition:all 0.2s;letter-spacing:0.5px}
+.mbtn:hover{background:rgba(255,255,255,0.1);color:#fff}
+.mbtn.active{background:rgba(120,80,255,0.25);border-color:rgba(120,80,255,0.5);color:#c4b0ff;box-shadow:0 0 12px rgba(120,80,255,0.15)}
+#device-row{display:flex;gap:8px;align-items:center}
+#midi-in{flex:1;padding:6px 10px;border:1px solid rgba(255,255,255,0.1);border-radius:8px;background:rgba(255,255,255,0.04);color:#ccc;font-size:12px;font-family:inherit}
+#midi-in option{background:#1a1a2e;color:#ccc}
+#actions{display:flex;gap:6px}
+.abtn{padding:6px 14px;border:1px solid rgba(255,255,255,0.1);border-radius:8px;background:rgba(255,255,255,0.04);color:rgba(255,255,255,0.5);font-size:12px;cursor:pointer;transition:all 0.2s}
+.abtn:hover{background:rgba(255,255,255,0.1);color:#fff}
+.abtn.on{background:rgba(80,220,120,0.2);border-color:rgba(80,220,120,0.4);color:#7efa9e}
+#status{font-size:11px;color:rgba(255,255,255,0.3);line-height:1.4}
+#keys-hint{font-size:10px;color:rgba(255,255,255,0.2);letter-spacing:0.3px}
+#toggle{pointer-events:auto;position:fixed;top:16px;right:16px;z-index:11;width:36px;height:36px;border:1px solid rgba(255,255,255,0.1);border-radius:10px;background:rgba(10,10,20,0.6);backdrop-filter:blur(10px);color:rgba(255,255,255,0.4);font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all 0.2s}
+#toggle:hover{background:rgba(255,255,255,0.1);color:#fff}
+#note-display{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:10;font-size:11px;color:rgba(255,255,255,0.3);letter-spacing:1px;text-align:center;pointer-events:none}
+@media(max-width:500px){#panel{margin:8px;padding:12px 14px;max-width:none}.mbtn{padding:5px 10px;font-size:11px}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="vignette"></div>
+<div id="hud">
+<div id="panel">
+<div id="brand">MIDI SENSES</div>
+<div id="modes">
+<button class="mbtn active" data-m="strip">LED Strip</button>
+<button class="mbtn" data-m="waterfall">Waterfall</button>
+<button class="mbtn" data-m="particles">Particles</button>
+<button class="mbtn" data-m="radial">Radial</button>
+<button class="mbtn" data-m="aurora">Aurora</button>
+</div>
+<div id="device-row">
+<select id="midi-in"><option value="">No MIDI device found</option></select>
+</div>
+<div id="actions">
+<button class="abtn" id="demo-btn">Demo</button>
+<button class="abtn" id="fs-btn">Fullscreen</button>
+</div>
+<div id="status">Connect a MIDI keyboard or tap Demo</div>
+<div id="keys-hint">1-5 modes &middot; D demo &middot; F fullscreen &middot; H hide panel</div>
+</div>
+</div>
+<button id="toggle">&#9776;</button>
+<div id="note-display"></div>
+
+<script>
+const NUM_KEYS = 88;
+const MIDI_A0 = 21;
+const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const BLACK_SET = new Set([1,3,6,8,10]);
+const FADE_MS = 700;
+const MODES = ['strip','waterfall','particles','radial','aurora'];
+
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let W, H, dpr;
+
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+resize();
+window.addEventListener('resize', resize);
+
+// --- State ---
+const keys = Array.from({length: NUM_KEYS}, () => ({
+  vel: 0, pressed: false, brightness: 0, pressT: 0, releaseT: 0
+}));
+let mode = 'strip';
+let sustainPedal = false;
+const sustainedKeys = new Set();
+let demoActive = false;
+let demoTimeouts = [];
+let midiAccess = null;
+let panelVisible = true;
+const particles = [];
+const wfNotes = [];
+const rPulses = [];
+
+// --- Colors ---
+function keyHue(i) { return (i / 87) * 330; }
+function isBlack(i) { return BLACK_SET.has((i + MIDI_A0) % 12); }
+function noteName(i) {
+  const midi = i + MIDI_A0;
+  return NOTE_NAMES[midi % 12] + (Math.floor(midi / 12) - 1);
+}
+function hsl(h, s, l, a) { return `hsla(${h},${s}%,${l}%,${a})`; }
+
+// --- MIDI ---
+async function initMIDI() {
+  try {
+    midiAccess = await navigator.requestMIDIAccess({sysex: false});
+    refreshDevices();
+    midiAccess.onstatechange = refreshDevices;
+  } catch(e) {
+    document.getElementById('status').textContent = 'Web MIDI not supported — use Chrome/Edge. Demo mode works.';
+  }
+}
+
+function refreshDevices() {
+  const sel = document.getElementById('midi-in');
+  const prev = sel.value;
+  sel.innerHTML = '<option value="">-- Select MIDI input --</option>';
+  for (const [id, inp] of midiAccess.inputs) {
+    const o = document.createElement('option');
+    o.value = id; o.textContent = inp.name || id;
+    sel.appendChild(o);
+  }
+  if (midiAccess.inputs.size === 0) {
+    sel.innerHTML = '<option value="">No MIDI device found</option>';
+  }
+  if (prev && midiAccess.inputs.has(prev)) { sel.value = prev; pickDevice(prev); }
+}
+
+let activeInput = null;
+function pickDevice(id) {
+  if (activeInput) activeInput.onmidimessage = null;
+  activeInput = id ? midiAccess?.inputs.get(id) : null;
+  if (activeInput) {
+    activeInput.onmidimessage = onMIDI;
+    document.getElementById('status').textContent = 'Connected: ' + (activeInput.name || id);
+  } else {
+    document.getElementById('status').textContent = 'No device selected';
+  }
+}
+
+function onMIDI(e) {
+  if (e.data.length < 3) return;
+  const [st, note, vel] = e.data;
+  const cmd = st & 0xF0;
+  const ki = note - MIDI_A0;
+  if (cmd === 0x90 && vel > 0) noteOn(ki, vel / 127);
+  else if (cmd === 0x80 || (cmd === 0x90 && vel === 0)) noteOff(ki);
+  else if (cmd === 0xB0 && note === 64) {
+    sustainPedal = vel >= 64;
+    if (!sustainPedal) { for (const k of sustainedKeys) noteOff(k); sustainedKeys.clear(); }
+  }
+}
+
+// --- Note On/Off ---
+function noteOn(ki, vel01) {
+  if (ki < 0 || ki >= NUM_KEYS) return;
+  const k = keys[ki];
+  k.vel = vel01; k.pressed = true; k.brightness = 1; k.pressT = performance.now();
+  sustainedKeys.delete(ki);
+  spawnEffects(ki, vel01);
+}
+
+function noteOff(ki) {
+  if (ki < 0 || ki >= NUM_KEYS) return;
+  if (sustainPedal) { sustainedKeys.add(ki); return; }
+  keys[ki].pressed = false;
+  keys[ki].releaseT = performance.now();
+}
+
+function spawnEffects(ki, vel) {
+  const x = (ki + 0.5) / NUM_KEYS * W;
+  if (mode === 'particles') {
+    const count = Math.floor(15 + vel * 35);
+    const hue = keyHue(ki);
+    for (let p = 0; p < count; p++) {
+      const angle = -Math.PI/2 + (Math.random() - 0.5) * Math.PI * 0.8;
+      const speed = 2 + Math.random() * vel * 8;
+      particles.push({
+        x, y: H * 0.85,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        hue, size: 1.5 + Math.random() * 3,
+        life: 1, decay: 0.008 + Math.random() * 0.012
+      });
+    }
+  }
+  if (mode === 'radial') {
+    const angle = Math.PI / 2 + (ki / 87) * Math.PI * 2;
+    rPulses.push({
+      angle, radius: 40, speed: 2 + vel * 5,
+      arc: (4 + vel * 12) * Math.PI / 180,
+      hue: keyHue(ki), life: 1, decay: 0.012 + vel * 0.005
+    });
+  }
+  if (mode === 'waterfall') {
+    wfNotes.push({
+      ki, x: ki / NUM_KEYS * W, w: W / NUM_KEYS,
+      y: H, h: 0, hue: keyHue(ki), vel, growing: true, alpha: 1
+    });
+  }
+}
+
+// --- Update brightness ---
+function updateBrightness(now) {
+  for (let i = 0; i < NUM_KEYS; i++) {
+    const k = keys[i];
+    if (k.pressed) { k.brightness = 0.3 + k.vel * 0.7; }
+    else if (k.brightness > 0) {
+      const elapsed = now - k.releaseT;
+      k.brightness = Math.max(0, (1 - elapsed / FADE_MS) * (0.3 + k.vel * 0.7));
+    }
+  }
+}
+
+// --- Renderers ---
+
+function renderStrip(now) {
+  ctx.clearRect(0, 0, W, H);
+  const gap = 1.5;
+  const barW = (W - gap * (NUM_KEYS - 1)) / NUM_KEYS;
+  const baseH = 6;
+  const maxH = H * 0.42;
+  const cy = H * 0.52;
+
+  for (let i = 0; i < NUM_KEYS; i++) {
+    const k = keys[i];
+    const x = i * (barW + gap);
+    const hue = keyHue(i);
+    const b = k.brightness;
+    const h = baseH + b * maxH;
+    const y = cy - h / 2;
+
+    // Glow
+    if (b > 0.05) {
+      ctx.shadowBlur = b * 30;
+      ctx.shadowColor = hsl(hue, 100, 65, b * 0.7);
+    } else {
+      ctx.shadowBlur = 0;
+    }
+
+    // Bar
+    const r = Math.min(barW / 2, 3);
+    ctx.beginPath();
+    ctx.roundRect(x, y, barW, h, r);
+    const lum = 15 + b * 50;
+    const sat = 70 + b * 30;
+    const alpha = 0.08 + b * 0.92;
+    ctx.fillStyle = hsl(hue, sat, lum, alpha);
+    ctx.fill();
+
+    // Hot center line
+    if (b > 0.2) {
+      ctx.fillStyle = hsl(hue, 60, 85, b * 0.6);
+      ctx.fillRect(x + barW * 0.3, cy - h * 0.15, barW * 0.4, h * 0.3);
+    }
+    ctx.shadowBlur = 0;
+  }
+
+  // Reflection
+  ctx.save();
+  ctx.globalAlpha = 0.15;
+  ctx.translate(0, cy + maxH / 2 + 20);
+  ctx.scale(1, -0.4);
+  for (let i = 0; i < NUM_KEYS; i++) {
+    const k = keys[i];
+    if (k.brightness < 0.05) continue;
+    const x = i * (barW + gap);
+    const hue = keyHue(i);
+    const b = k.brightness;
+    const h = baseH + b * maxH;
+    ctx.fillStyle = hsl(hue, 80, 50, b * 0.5);
+    ctx.fillRect(x, 0, barW, h);
+  }
+  ctx.restore();
+
+  // Subtle key indicators at bottom
+  ctx.globalAlpha = 0.06;
+  const kH = 3;
+  for (let i = 0; i < NUM_KEYS; i++) {
+    const x = i * (barW + gap);
+    ctx.fillStyle = isBlack(i) ? '#fff' : '#888';
+    ctx.fillRect(x, H - kH - 8, barW, kH);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function renderWaterfall(now) {
+  ctx.clearRect(0, 0, W, H);
+  const scrollSpeed = 2.5;
+  const colW = W / NUM_KEYS;
+
+  // Update growing notes
+  for (const n of wfNotes) {
+    if (n.growing) {
+      if (keys[n.ki].pressed) {
+        n.h += scrollSpeed;
+      } else {
+        n.growing = false;
+      }
+    }
+    n.y -= scrollSpeed;
+  }
+
+  // Remove off-screen notes
+  for (let i = wfNotes.length - 1; i >= 0; i--) {
+    if (wfNotes[i].y + wfNotes[i].h < 0) wfNotes.splice(i, 1);
+  }
+
+  // Draw notes
+  for (const n of wfNotes) {
+    const bk = isBlack(n.ki);
+    const w = bk ? colW * 0.65 : colW * 0.9;
+    const xOff = (colW - w) / 2;
+    const r = Math.min(w / 2, 4);
+    const lum = 45 + n.vel * 25;
+
+    ctx.shadowBlur = n.growing ? 12 : 4;
+    ctx.shadowColor = hsl(n.hue, 100, 65, 0.4);
+    ctx.beginPath();
+    ctx.roundRect(n.x + xOff, n.y, w, Math.max(n.h, 4), r);
+    ctx.fillStyle = hsl(n.hue, 85, lum, n.growing ? 0.95 : 0.7);
+    ctx.fill();
+
+    if (n.growing && n.h > 8) {
+      ctx.fillStyle = hsl(n.hue, 50, 80, 0.5);
+      ctx.fillRect(n.x + xOff + w * 0.25, n.y + n.h - 4, w * 0.5, 3);
+    }
+    ctx.shadowBlur = 0;
+  }
+
+  // Active key indicators at bottom
+  const indH = 4;
+  for (let i = 0; i < NUM_KEYS; i++) {
+    if (keys[i].brightness < 0.05) continue;
+    const x = i * colW;
+    ctx.fillStyle = hsl(keyHue(i), 90, 60, keys[i].brightness);
+    ctx.fillRect(x, H - indH, colW - 1, indH);
+  }
+}
+
+function renderParticles(now) {
+  // Trail effect
+  ctx.fillStyle = 'rgba(0,0,0,0.08)';
+  ctx.fillRect(0, 0, W, H);
+
+  const gravity = 0.12;
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx;
+    p.y += p.vy;
+    p.vy += gravity;
+    p.life -= p.decay;
+    if (p.life <= 0 || p.y > H + 20) { particles.splice(i, 1); continue; }
+
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+    ctx.fillStyle = hsl(p.hue, 90, 65, p.life * 0.8);
+    ctx.shadowBlur = p.size * 3 * p.life;
+    ctx.shadowColor = hsl(p.hue, 100, 70, p.life * 0.5);
+    ctx.fill();
+  }
+  ctx.shadowBlur = 0;
+
+  // Active key glow at bottom
+  for (let i = 0; i < NUM_KEYS; i++) {
+    if (keys[i].brightness < 0.05) continue;
+    const x = (i + 0.5) / NUM_KEYS * W;
+    const b = keys[i].brightness;
+    const grad = ctx.createRadialGradient(x, H * 0.85, 0, x, H * 0.85, 30 * b);
+    grad.addColorStop(0, hsl(keyHue(i), 100, 70, b * 0.5));
+    grad.addColorStop(1, hsl(keyHue(i), 100, 50, 0));
+    ctx.fillStyle = grad;
+    ctx.fillRect(x - 40, H * 0.85 - 40, 80, 80);
+  }
+}
+
+function renderRadial(now) {
+  // Trail
+  ctx.fillStyle = 'rgba(0,0,0,0.05)';
+  ctx.fillRect(0, 0, W, H);
+
+  const cx = W / 2, cy = H / 2;
+  const maxR = Math.min(W, H) * 0.44;
+
+  // Center ring
+  ctx.beginPath();
+  ctx.arc(cx, cy, 38, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Active beams
+  for (let i = 0; i < NUM_KEYS; i++) {
+    const b = keys[i].brightness;
+    if (b < 0.02) continue;
+    const angle = Math.PI / 2 + (i / 87) * Math.PI * 2;
+    const len = 40 + b * maxR * 0.9;
+    const cos = Math.cos(angle), sin = Math.sin(angle);
+
+    ctx.beginPath();
+    ctx.moveTo(cx + cos * 40, cy + sin * 40);
+    ctx.lineTo(cx + cos * len, cy + sin * len);
+    ctx.lineWidth = 1.5 + b * 2;
+    ctx.strokeStyle = hsl(keyHue(i), 85, 60, b * 0.35);
+    ctx.shadowBlur = 8;
+    ctx.shadowColor = hsl(keyHue(i), 100, 65, b * 0.3);
+    ctx.stroke();
+  }
+  ctx.shadowBlur = 0;
+
+  // Pulses
+  for (let i = rPulses.length - 1; i >= 0; i--) {
+    const p = rPulses[i];
+    p.radius += p.speed;
+    p.life -= p.decay;
+    if (p.life <= 0 || p.radius > maxR + 50) { rPulses.splice(i, 1); continue; }
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, p.radius, p.angle - p.arc / 2, p.angle + p.arc / 2);
+    ctx.lineWidth = 3 + p.life * 3;
+    ctx.strokeStyle = hsl(p.hue, 90, 65, p.life * 0.7);
+    ctx.shadowBlur = 10 * p.life;
+    ctx.shadowColor = hsl(p.hue, 100, 70, p.life * 0.4);
+    ctx.stroke();
+  }
+  ctx.shadowBlur = 0;
+
+  // Outer ring
+  ctx.beginPath();
+  ctx.arc(cx, cy, maxR, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(255,255,255,0.03)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+}
+
+function renderAurora(now) {
+  ctx.fillStyle = 'rgba(0,0,0,0.04)';
+  ctx.fillRect(0, 0, W, H);
+
+  const t = now * 0.001;
+  let totalE = 0;
+  let hueAcc = 0;
+
+  // Energy map — which parts of keyboard are active
+  const zones = new Float32Array(16);
+  for (let i = 0; i < NUM_KEYS; i++) {
+    const b = keys[i].brightness;
+    if (b <= 0) continue;
+    totalE += b;
+    hueAcc += keyHue(i) * b;
+    const zi = Math.floor(i / NUM_KEYS * 16);
+    zones[Math.min(zi, 15)] += b;
+  }
+  const avgHue = totalE > 0 ? hueAcc / totalE : (t * 15) % 360;
+  const energy = 0.12 + Math.min(totalE * 0.2, 0.8);
+
+  // Layers
+  const layers = [
+    {freq:0.007, sp:0.3, amp:90, hOff:0, yC:0.3, sat:80},
+    {freq:0.011, sp:-0.5, amp:65, hOff:40, yC:0.4, sat:85},
+    {freq:0.005, sp:0.2, amp:110, hOff:-30, yC:0.35, sat:75},
+    {freq:0.014, sp:-0.4, amp:50, hOff:60, yC:0.5, sat:90},
+    {freq:0.009, sp:0.55, amp:75, hOff:-50, yC:0.55, sat:80},
+    {freq:0.018, sp:-0.35, amp:45, hOff:80, yC:0.6, sat:85},
+    {freq:0.004, sp:0.15, amp:120, hOff:-70, yC:0.45, sat:70},
+  ];
+
+  for (const L of layers) {
+    ctx.beginPath();
+    ctx.moveTo(-5, H + 5);
+    for (let x = -5; x <= W + 5; x += 4) {
+      const xr = x / W;
+      const zi = Math.floor(xr * 16);
+      const localE = energy + (zones[Math.min(zi, 15)] || 0) * 0.4;
+      const w1 = Math.sin(x * L.freq + t * L.sp) * L.amp * localE;
+      const w2 = Math.sin(x * L.freq * 1.6 + t * L.sp * 0.7 + 2) * L.amp * 0.4 * localE;
+      const y = H * L.yC + w1 + w2;
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(W + 5, H + 5);
+    ctx.closePath();
+
+    const h = ((avgHue + L.hOff) % 360 + 360) % 360;
+    ctx.fillStyle = hsl(h, L.sat, 55, Math.min(energy * 0.18, 0.35));
+    ctx.fill();
+  }
+
+  // Bright streaks for active keys
+  for (let i = 0; i < NUM_KEYS; i++) {
+    const b = keys[i].brightness;
+    if (b < 0.1) continue;
+    const x = (i + 0.5) / NUM_KEYS * W;
+    const grad = ctx.createLinearGradient(x, 0, x, H);
+    const h = keyHue(i);
+    grad.addColorStop(0, hsl(h, 90, 60, 0));
+    grad.addColorStop(0.3, hsl(h, 90, 65, b * 0.15));
+    grad.addColorStop(0.5, hsl(h, 95, 70, b * 0.25));
+    grad.addColorStop(0.7, hsl(h, 90, 65, b * 0.15));
+    grad.addColorStop(1, hsl(h, 90, 60, 0));
+    ctx.fillStyle = grad;
+    ctx.fillRect(x - 8 - b * 15, 0, 16 + b * 30, H);
+  }
+}
+
+// --- Demo ---
+function startDemo() {
+  demoActive = true;
+  document.getElementById('demo-btn').classList.add('on');
+  document.getElementById('demo-btn').textContent = 'Stop Demo';
+  document.getElementById('status').textContent = 'Demo playing';
+  runDemoLoop();
+}
+
+function stopDemo() {
+  demoActive = false;
+  for (const t of demoTimeouts) clearTimeout(t);
+  demoTimeouts = [];
+  for (let i = 0; i < NUM_KEYS; i++) { keys[i].pressed = false; keys[i].releaseT = performance.now(); }
+  document.getElementById('demo-btn').classList.remove('on');
+  document.getElementById('demo-btn').textContent = 'Demo';
+  document.getElementById('status').textContent = activeInput ? 'Connected: ' + activeInput.name : 'Demo stopped';
+}
+
+function runDemoLoop() {
+  if (!demoActive) return;
+  const events = [];
+  let t = 0;
+
+  // 1) Chromatic sweep up
+  for (let i = 0; i < 88; i += 2) {
+    const v = 0.4 + (i / 87) * 0.5;
+    events.push({t, on: true, k: i, v});
+    events.push({t: t + 160, on: false, k: i});
+    t += 40;
+  }
+  t += 300;
+
+  // 2) Chord progression
+  const chords = [
+    [24,28,31,36,40], [21,24,28,33,36], [17,21,24,29,33], [19,23,26,31,35],
+    [24,28,31,36,43], [21,24,28,36,40], [17,24,29,33,41], [19,23,31,35,38],
+  ];
+  for (const ch of chords) {
+    for (const n of ch) events.push({t, on: true, k: n, v: 0.65 + Math.random() * 0.2});
+    t += 500;
+    for (const n of ch) events.push({t, on: false, k: n});
+    t += 100;
+  }
+  t += 400;
+
+  // 3) Arpeggio cascade
+  const arp = [0,4,7,12,16,19,24,28,31,36,40,43,48,52,55,60,64,67,72,76,79,84];
+  for (let i = 0; i < arp.length; i++) {
+    events.push({t, on: true, k: arp[i], v: 0.5 + Math.random() * 0.4});
+    events.push({t: t + 300, on: false, k: arp[i]});
+    t += 70;
+  }
+  for (let i = arp.length - 1; i >= 0; i--) {
+    events.push({t, on: true, k: arp[i], v: 0.5 + Math.random() * 0.4});
+    events.push({t: t + 300, on: false, k: arp[i]});
+    t += 70;
+  }
+  t += 400;
+
+  // 4) Random sparkle
+  for (let i = 0; i < 60; i++) {
+    const k = Math.floor(Math.random() * 88);
+    events.push({t, on: true, k, v: 0.3 + Math.random() * 0.7});
+    events.push({t: t + 100 + Math.random() * 200, on: false, k});
+    t += 30 + Math.random() * 50;
+  }
+  t += 600;
+
+  // Schedule
+  for (const ev of events) {
+    const tid = setTimeout(() => {
+      if (!demoActive) return;
+      if (ev.on) noteOn(ev.k, ev.v);
+      else noteOff(ev.k);
+    }, ev.t);
+    demoTimeouts.push(tid);
+  }
+  const loopTid = setTimeout(() => { if (demoActive) runDemoLoop(); }, t);
+  demoTimeouts.push(loopTid);
+}
+
+// --- Note display ---
+const noteDisplay = document.getElementById('note-display');
+let ndTimeout;
+function updateNoteDisplay() {
+  const active = [];
+  for (let i = 0; i < NUM_KEYS; i++) {
+    if (keys[i].pressed) active.push(noteName(i));
+  }
+  noteDisplay.textContent = active.length ? active.join('  ') : '';
+}
+
+// --- Main loop ---
+let lastFrame = 0;
+function frame(now) {
+  updateBrightness(now);
+  switch (mode) {
+    case 'strip': renderStrip(now); break;
+    case 'waterfall': renderWaterfall(now); break;
+    case 'particles': renderParticles(now); break;
+    case 'radial': renderRadial(now); break;
+    case 'aurora': renderAurora(now); break;
+  }
+  if (now - lastFrame > 80) { updateNoteDisplay(); lastFrame = now; }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// --- UI ---
+document.querySelectorAll('.mbtn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelector('.mbtn.active').classList.remove('active');
+    btn.classList.add('active');
+    mode = btn.dataset.m;
+    // Clear mode-specific state on switch
+    if (mode !== 'particles') { ctx.clearRect(0, 0, W, H); }
+  });
+});
+
+document.getElementById('midi-in').addEventListener('change', e => pickDevice(e.target.value));
+
+document.getElementById('demo-btn').addEventListener('click', () => {
+  if (demoActive) stopDemo(); else startDemo();
+});
+
+document.getElementById('fs-btn').addEventListener('click', () => {
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(()=>{});
+  else document.exitFullscreen();
+});
+
+document.getElementById('toggle').addEventListener('click', () => {
+  panelVisible = !panelVisible;
+  document.getElementById('panel').classList.toggle('hidden', !panelVisible);
+});
+
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'SELECT') return;
+  const k = e.key.toLowerCase();
+  if (k >= '1' && k <= '5') {
+    const idx = parseInt(k) - 1;
+    document.querySelectorAll('.mbtn').forEach((b, i) => {
+      b.classList.toggle('active', i === idx);
+    });
+    mode = MODES[idx];
+    if (mode !== 'particles' && mode !== 'radial' && mode !== 'aurora') ctx.clearRect(0, 0, W, H);
+  }
+  if (k === 'd') { if (demoActive) stopDemo(); else startDemo(); }
+  if (k === 'f') {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(()=>{});
+    else document.exitFullscreen();
+  }
+  if (k === 'h') {
+    panelVisible = !panelVisible;
+    document.getElementById('panel').classList.toggle('hidden', !panelVisible);
+  }
+});
+
+// Polyfill roundRect if needed
+if (!CanvasRenderingContext2D.prototype.roundRect) {
+  CanvasRenderingContext2D.prototype.roundRect = function(x, y, w, h, r) {
+    if (typeof r === 'number') r = [r];
+    const tr = r[0] || 0;
+    this.moveTo(x + tr, y);
+    this.lineTo(x + w - tr, y);
+    this.quadraticCurveTo(x + w, y, x + w, y + tr);
+    this.lineTo(x + w, y + h - tr);
+    this.quadraticCurveTo(x + w, y + h, x + w - tr, y + h);
+    this.lineTo(x + tr, y + h);
+    this.quadraticCurveTo(x, y + h, x, y + h - tr);
+    this.lineTo(x, y + tr);
+    this.quadraticCurveTo(x, y, x + tr, y);
+    this.closePath();
+  };
+}
+
+// Init
+initMIDI();
+</script>
+</body>
+</html>
