@@ -79,6 +79,7 @@ function resize() {
   canvas.width = W * dpr;
   canvas.height = H * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  computeLayout();
 }
 resize();
 window.addEventListener('resize', resize);
@@ -97,6 +98,31 @@ let panelVisible = true;
 const particles = [];
 const wfNotes = [];
 const rPulses = [];
+let keyLayout = [], kbH = 0, bkH = 0, kbTop = 0;
+
+function computeLayout() {
+  let nWhite = 0;
+  for (let i = 0; i < 88; i++) if (!isBlack(i)) nWhite++;
+  const wkW = W / nWhite;
+  const bkW = wkW * 0.58;
+  kbH = Math.min(H * 0.17, 110);
+  bkH = kbH * 0.62;
+  kbTop = H - kbH;
+  keyLayout = new Array(88);
+  let wx = 0;
+  for (let i = 0; i < 88; i++) {
+    if (!isBlack(i)) { keyLayout[i] = {x: wx, w: wkW}; wx += wkW; }
+  }
+  for (let i = 0; i < 88; i++) {
+    if (!isBlack(i)) continue;
+    let p = i - 1;
+    while (p >= 0 && isBlack(p)) p--;
+    if (p >= 0) {
+      const bnd = keyLayout[p].x + keyLayout[p].w;
+      keyLayout[i] = {x: bnd - bkW / 2, w: bkW};
+    }
+  }
+}
 
 // --- Colors ---
 function keyHue(i) { return (i / 87) * 330; }
@@ -105,6 +131,7 @@ function noteName(i) {
   const midi = i + MIDI_A0;
   return NOTE_NAMES[midi % 12] + (Math.floor(midi / 12) - 1);
 }
+function pitchHue(i) { return ((i + MIDI_A0) % 12) / 12 * 360; }
 function hsl(h, s, l, a) { return `hsla(${h},${s}%,${l}%,${a})`; }
 
 // --- MIDI ---
@@ -201,8 +228,8 @@ function spawnEffects(ki, vel) {
   }
   if (mode === 'waterfall') {
     wfNotes.push({
-      ki, x: ki / NUM_KEYS * W, w: W / NUM_KEYS,
-      y: H, h: 0, hue: keyHue(ki), vel, growing: true, alpha: 1
+      ki, height: 0, topY: null,
+      hue: pitchHue(ki), vel, growing: true
     });
   }
 }
@@ -293,55 +320,146 @@ function renderStrip(now) {
 
 function renderWaterfall(now) {
   ctx.clearRect(0, 0, W, H);
-  const scrollSpeed = 2.5;
-  const colW = W / NUM_KEYS;
+  if (!keyLayout.length) return;
+  const speed = 2.8;
 
-  // Update growing notes
-  for (const n of wfNotes) {
-    if (n.growing) {
-      if (keys[n.ki].pressed) {
-        n.h += scrollSpeed;
-      } else {
-        n.growing = false;
-      }
-    }
-    n.y -= scrollSpeed;
-  }
-
-  // Remove off-screen notes
+  // Update notes
   for (let i = wfNotes.length - 1; i >= 0; i--) {
-    if (wfNotes[i].y + wfNotes[i].h < 0) wfNotes.splice(i, 1);
+    const n = wfNotes[i];
+    if (n.growing) {
+      if (keys[n.ki].pressed) { n.height += speed; }
+      else { n.growing = false; n.topY = kbTop - n.height; }
+    } else {
+      n.topY -= speed;
+      if (n.topY + n.height < -10) { wfNotes.splice(i, 1); }
+    }
   }
 
-  // Draw notes
-  for (const n of wfNotes) {
-    const bk = isBlack(n.ki);
-    const w = bk ? colW * 0.65 : colW * 0.9;
-    const xOff = (colW - w) / 2;
-    const r = Math.min(w / 2, 4);
-    const lum = 45 + n.vel * 25;
+  // Draw notes (white-key notes first, then black so black overlap correctly)
+  for (let pass = 0; pass < 2; pass++) {
+    for (const n of wfNotes) {
+      const bk = isBlack(n.ki);
+      if ((pass === 0) === bk) continue;
+      const kl = keyLayout[n.ki];
+      if (!kl) continue;
+      const margin = bk ? 1 : 1.5;
+      const x = kl.x + margin;
+      const w = kl.w - margin * 2;
+      const top = n.growing ? kbTop - n.height : n.topY;
+      const h = Math.max(n.height, 5);
+      const r = Math.min(w / 2, 7);
+      const lum = 42 + n.vel * 22;
 
-    ctx.shadowBlur = n.growing ? 12 : 4;
-    ctx.shadowColor = hsl(n.hue, 100, 65, 0.4);
+      // Outer glow
+      ctx.shadowBlur = 20;
+      ctx.shadowColor = hsl(n.hue, 100, 60, 0.55);
+
+      // Bar body — horizontal gradient for 3D pill look
+      const grad = ctx.createLinearGradient(x, 0, x + w, 0);
+      grad.addColorStop(0, hsl(n.hue, 75, lum - 12, 0.8));
+      grad.addColorStop(0.3, hsl(n.hue, 90, lum + 8, 0.95));
+      grad.addColorStop(0.5, hsl(n.hue, 95, lum + 15, 1));
+      grad.addColorStop(0.7, hsl(n.hue, 90, lum + 8, 0.95));
+      grad.addColorStop(1, hsl(n.hue, 75, lum - 12, 0.8));
+      ctx.beginPath();
+      ctx.roundRect(x, top, w, h, r);
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // Saber center line
+      if (h > 10) {
+        const lw = Math.max(w * 0.18, 1.5);
+        const saberGrad = ctx.createLinearGradient(0, top, 0, top + h);
+        saberGrad.addColorStop(0, hsl(n.hue, 30, 92, 0));
+        saberGrad.addColorStop(0.08, hsl(n.hue, 30, 92, 0.6));
+        saberGrad.addColorStop(0.5, hsl(n.hue, 20, 95, 0.7));
+        saberGrad.addColorStop(0.92, hsl(n.hue, 30, 92, 0.6));
+        saberGrad.addColorStop(1, hsl(n.hue, 30, 92, 0));
+        ctx.fillStyle = saberGrad;
+        ctx.fillRect(x + (w - lw) / 2, top, lw, h);
+      }
+
+      // Bright cap at the leading edge (bottom, touching keyboard)
+      if (n.growing && h > 4) {
+        ctx.fillStyle = hsl(n.hue, 60, 85, 0.7);
+        ctx.beginPath();
+        ctx.roundRect(x + 1, kbTop - 3, w - 2, 3, 1.5);
+        ctx.fill();
+      }
+      ctx.shadowBlur = 0;
+    }
+  }
+
+  // Piano keyboard
+  drawPianoKeyboard();
+}
+
+function drawPianoKeyboard() {
+  // Keyboard background
+  ctx.fillStyle = '#08080c';
+  ctx.fillRect(0, kbTop - 1, W, kbH + 1);
+
+  // White keys
+  for (let i = 0; i < 88; i++) {
+    if (isBlack(i)) continue;
+    const kl = keyLayout[i];
+    if (!kl) continue;
+    const b = keys[i].brightness;
+    const h = pitchHue(i);
+
+    // Key body
     ctx.beginPath();
-    ctx.roundRect(n.x + xOff, n.y, w, Math.max(n.h, 4), r);
-    ctx.fillStyle = hsl(n.hue, 85, lum, n.growing ? 0.95 : 0.7);
+    ctx.roundRect(kl.x + 0.5, kbTop, kl.w - 1, kbH - 1.5, [0, 0, 3, 3]);
+    if (b > 0.05) {
+      ctx.shadowBlur = 14 * b;
+      ctx.shadowColor = hsl(h, 100, 55, b * 0.8);
+      const kg = ctx.createLinearGradient(0, kbTop, 0, kbTop + kbH);
+      kg.addColorStop(0, hsl(h, 65, 20 + b * 35, 1));
+      kg.addColorStop(0.3, hsl(h, 60, 15 + b * 30, 1));
+      kg.addColorStop(1, hsl(h, 50, 10 + b * 20, 1));
+      ctx.fillStyle = kg;
+    } else {
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#1a1a22';
+    }
     ctx.fill();
 
-    if (n.growing && n.h > 8) {
-      ctx.fillStyle = hsl(n.hue, 50, 80, 0.5);
-      ctx.fillRect(n.x + xOff + w * 0.25, n.y + n.h - 4, w * 0.5, 3);
+    // Top glow edge when active
+    if (b > 0.1) {
+      ctx.fillStyle = hsl(h, 90, 65, b * 0.6);
+      ctx.fillRect(kl.x + 1, kbTop, kl.w - 2, 2);
     }
     ctx.shadowBlur = 0;
   }
 
-  // Active key indicators at bottom
-  const indH = 4;
-  for (let i = 0; i < NUM_KEYS; i++) {
-    if (keys[i].brightness < 0.05) continue;
-    const x = i * colW;
-    ctx.fillStyle = hsl(keyHue(i), 90, 60, keys[i].brightness);
-    ctx.fillRect(x, H - indH, colW - 1, indH);
+  // Black keys
+  for (let i = 0; i < 88; i++) {
+    if (!isBlack(i)) continue;
+    const kl = keyLayout[i];
+    if (!kl) continue;
+    const b = keys[i].brightness;
+    const h = pitchHue(i);
+
+    ctx.beginPath();
+    ctx.roundRect(kl.x, kbTop, kl.w, bkH, [0, 0, 2.5, 2.5]);
+    if (b > 0.05) {
+      ctx.shadowBlur = 10 * b;
+      ctx.shadowColor = hsl(h, 100, 50, b * 0.7);
+      const kg = ctx.createLinearGradient(0, kbTop, 0, kbTop + bkH);
+      kg.addColorStop(0, hsl(h, 60, 14 + b * 28, 1));
+      kg.addColorStop(1, hsl(h, 50, 8 + b * 18, 1));
+      ctx.fillStyle = kg;
+    } else {
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#0a0a10';
+    }
+    ctx.fill();
+
+    if (b > 0.1) {
+      ctx.fillStyle = hsl(h, 90, 60, b * 0.5);
+      ctx.fillRect(kl.x + 1, kbTop, kl.w - 2, 2);
+    }
+    ctx.shadowBlur = 0;
   }
 }
 
