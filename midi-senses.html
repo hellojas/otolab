@@ -202,29 +202,41 @@ function noteOff(ki) {
 }
 
 function spawnEffects(ki, vel) {
-  const x = (ki + 0.5) / NUM_KEYS * W;
   if (mode === 'particles') {
-    const count = Math.floor(15 + vel * 35);
-    const hue = keyHue(ki);
+    const kl = keyLayout[ki];
+    const px = kl ? kl.x + kl.w / 2 : (ki + 0.5) / NUM_KEYS * W;
+    const py = kbTop || H * 0.85;
+    const hue = pitchHue(ki);
+    const count = Math.floor(12 + vel * 42);
     for (let p = 0; p < count; p++) {
-      const angle = -Math.PI/2 + (Math.random() - 0.5) * Math.PI * 0.8;
-      const speed = 2 + Math.random() * vel * 8;
+      const angle = -Math.PI/2 + (Math.random() - 0.5) * Math.PI * 0.7;
+      const speed = 3 + Math.random() * vel * 9;
+      const big = Math.random() < 0.14;
       particles.push({
-        x, y: H * 0.85,
-        vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed,
-        hue, size: 1.5 + Math.random() * 3,
-        life: 1, decay: 0.008 + Math.random() * 0.012
+        x: px + (Math.random() - 0.5) * (kl ? kl.w : 8), y: py,
+        vx: Math.cos(angle) * speed * (big ? 0.5 : 1),
+        vy: Math.sin(angle) * speed * (big ? 0.6 : 1),
+        hue, size: big ? 3 + Math.random() * 4 : 1 + Math.random() * 2.5,
+        life: 1, decay: big ? 0.005 + Math.random() * 0.008 : 0.01 + Math.random() * 0.015,
+        big
       });
     }
   }
   if (mode === 'radial') {
     const angle = Math.PI / 2 + (ki / 87) * Math.PI * 2;
+    const hue = pitchHue(ki);
     rPulses.push({
-      angle, radius: 40, speed: 2 + vel * 5,
-      arc: (4 + vel * 12) * Math.PI / 180,
-      hue: keyHue(ki), life: 1, decay: 0.012 + vel * 0.005
+      angle, radius: 45, speed: 2.5 + vel * 6,
+      arc: (5 + vel * 14) * Math.PI / 180,
+      hue, life: 1, decay: 0.01 + vel * 0.004, width: 3 + vel * 4
     });
+    if (vel > 0.3) {
+      rPulses.push({
+        angle, radius: 45, speed: 1 + vel * 2,
+        arc: (8 + vel * 20) * Math.PI / 180,
+        hue, life: 0.5, decay: 0.008, width: 1.5
+      });
+    }
   }
   if (mode === 'waterfall') {
     wfNotes.push({
@@ -250,72 +262,89 @@ function updateBrightness(now) {
 
 function renderStrip(now) {
   ctx.clearRect(0, 0, W, H);
-  const gap = 1.5;
-  const barW = (W - gap * (NUM_KEYS - 1)) / NUM_KEYS;
-  const baseH = 6;
-  const maxH = H * 0.42;
-  const cy = H * 0.52;
+  if (!keyLayout.length) return;
+  const maxH = H * 0.5;
+  const baseY = H * 0.6;
 
-  for (let i = 0; i < NUM_KEYS; i++) {
-    const k = keys[i];
-    const x = i * (barW + gap);
-    const hue = keyHue(i);
-    const b = k.brightness;
-    const h = baseH + b * maxH;
-    const y = cy - h / 2;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < NUM_KEYS; i++) {
+      const bk = isBlack(i);
+      if ((pass === 0) === bk) continue;
+      const kl = keyLayout[i];
+      if (!kl) continue;
+      const b = keys[i].brightness;
+      const h = pitchHue(i);
+      const margin = bk ? 1 : 1.5;
+      const x = kl.x + margin;
+      const w = kl.w - margin * 2;
+      const barH = 5 + b * maxH;
+      const y = baseY - barH;
+      const r = Math.min(w / 2, 6);
 
-    // Glow
-    if (b > 0.05) {
-      ctx.shadowBlur = b * 30;
-      ctx.shadowColor = hsl(hue, 100, 65, b * 0.7);
-    } else {
+      if (b > 0.05) {
+        ctx.shadowBlur = 24 * b;
+        ctx.shadowColor = hsl(h, 100, 60, b * 0.7);
+      } else { ctx.shadowBlur = 0; }
+
+      const lum = b > 0.05 ? 15 + b * 48 : 6;
+      const sat = b > 0.05 ? 70 + b * 30 : 40;
+      const alpha = 0.08 + b * 0.92;
+      const grad = ctx.createLinearGradient(x, 0, x + w, 0);
+      grad.addColorStop(0, hsl(h, sat - 10, lum - 10, alpha * 0.65));
+      grad.addColorStop(0.3, hsl(h, sat, lum + 5, alpha));
+      grad.addColorStop(0.5, hsl(h, sat + 5, lum + 14, alpha));
+      grad.addColorStop(0.7, hsl(h, sat, lum + 5, alpha));
+      grad.addColorStop(1, hsl(h, sat - 10, lum - 10, alpha * 0.65));
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, barH, r);
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      if (b > 0.15 && barH > 10) {
+        const lw = Math.max(w * 0.18, 1.5);
+        const sg = ctx.createLinearGradient(0, y, 0, y + barH);
+        sg.addColorStop(0, hsl(h, 20, 93, 0));
+        sg.addColorStop(0.08, hsl(h, 20, 93, b * 0.5));
+        sg.addColorStop(0.5, hsl(h, 15, 96, b * 0.6));
+        sg.addColorStop(0.92, hsl(h, 20, 93, b * 0.5));
+        sg.addColorStop(1, hsl(h, 20, 93, 0));
+        ctx.fillStyle = sg;
+        ctx.fillRect(x + (w - lw) / 2, y, lw, barH);
+      }
       ctx.shadowBlur = 0;
     }
-
-    // Bar
-    const r = Math.min(barW / 2, 3);
-    ctx.beginPath();
-    ctx.roundRect(x, y, barW, h, r);
-    const lum = 15 + b * 50;
-    const sat = 70 + b * 30;
-    const alpha = 0.08 + b * 0.92;
-    ctx.fillStyle = hsl(hue, sat, lum, alpha);
-    ctx.fill();
-
-    // Hot center line
-    if (b > 0.2) {
-      ctx.fillStyle = hsl(hue, 60, 85, b * 0.6);
-      ctx.fillRect(x + barW * 0.3, cy - h * 0.15, barW * 0.4, h * 0.3);
-    }
-    ctx.shadowBlur = 0;
   }
 
   // Reflection
   ctx.save();
-  ctx.globalAlpha = 0.15;
-  ctx.translate(0, cy + maxH / 2 + 20);
-  ctx.scale(1, -0.4);
+  ctx.globalAlpha = 0.1;
   for (let i = 0; i < NUM_KEYS; i++) {
-    const k = keys[i];
-    if (k.brightness < 0.05) continue;
-    const x = i * (barW + gap);
-    const hue = keyHue(i);
-    const b = k.brightness;
-    const h = baseH + b * maxH;
-    ctx.fillStyle = hsl(hue, 80, 50, b * 0.5);
-    ctx.fillRect(x, 0, barW, h);
+    const b = keys[i].brightness;
+    if (b < 0.05) continue;
+    const kl = keyLayout[i];
+    if (!kl) continue;
+    const h = pitchHue(i);
+    const margin = isBlack(i) ? 1 : 1.5;
+    const x = kl.x + margin;
+    const w = kl.w - margin * 2;
+    const barH = 5 + b * maxH;
+    const rg = ctx.createLinearGradient(0, baseY + 6, 0, baseY + barH * 0.4 + 6);
+    rg.addColorStop(0, hsl(h, 80, 50, b * 0.4));
+    rg.addColorStop(1, hsl(h, 80, 40, 0));
+    ctx.fillStyle = rg;
+    ctx.fillRect(x, baseY + 6, w, barH * 0.4);
   }
   ctx.restore();
 
-  // Subtle key indicators at bottom
-  ctx.globalAlpha = 0.06;
-  const kH = 3;
+  ctx.fillStyle = 'rgba(255,255,255,0.03)';
+  ctx.fillRect(0, baseY + 2, W, 1);
+
   for (let i = 0; i < NUM_KEYS; i++) {
-    const x = i * (barW + gap);
-    ctx.fillStyle = isBlack(i) ? '#fff' : '#888';
-    ctx.fillRect(x, H - kH - 8, barW, kH);
+    const kl = keyLayout[i];
+    if (!kl) continue;
+    ctx.fillStyle = isBlack(i) ? 'rgba(255,255,255,0.03)' : 'rgba(255,255,255,0.015)';
+    ctx.fillRect(kl.x + 0.5, H - 3, kl.w - 1, 2);
   }
-  ctx.globalAlpha = 1;
 }
 
 function renderWaterfall(now) {
@@ -464,71 +493,116 @@ function drawPianoKeyboard() {
 }
 
 function renderParticles(now) {
-  // Trail effect
-  ctx.fillStyle = 'rgba(0,0,0,0.08)';
+  ctx.fillStyle = 'rgba(0,0,0,0.055)';
   ctx.fillRect(0, 0, W, H);
+  if (!keyLayout.length) return;
 
-  const gravity = 0.12;
+  const gravity = 0.1;
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
-    p.x += p.vx;
-    p.y += p.vy;
-    p.vy += gravity;
+    p.x += p.vx; p.y += p.vy; p.vy += gravity;
     p.life -= p.decay;
     if (p.life <= 0 || p.y > H + 20) { particles.splice(i, 1); continue; }
 
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
-    ctx.fillStyle = hsl(p.hue, 90, 65, p.life * 0.8);
-    ctx.shadowBlur = p.size * 3 * p.life;
-    ctx.shadowColor = hsl(p.hue, 100, 70, p.life * 0.5);
-    ctx.fill();
+    const age = 1 - p.life;
+    const lum = 90 - age * 35;
+    const sat = 25 + age * 65;
+    const sz = p.size * (0.3 + p.life * 0.7);
+
+    if (p.big) {
+      const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, sz * 3);
+      grad.addColorStop(0, hsl(p.hue, sat - 15, lum + 10, p.life * 0.9));
+      grad.addColorStop(0.4, hsl(p.hue, sat, lum, p.life * 0.5));
+      grad.addColorStop(1, hsl(p.hue, sat + 10, lum - 20, 0));
+      ctx.fillStyle = grad;
+      ctx.fillRect(p.x - sz * 3, p.y - sz * 3, sz * 6, sz * 6);
+    } else {
+      const spd = Math.sqrt(p.vx * p.vx + p.vy * p.vy) || 1;
+      const len = Math.min(spd * 2.5, 14) * p.life;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(p.x - p.vx / spd * len, p.y - p.vy / spd * len);
+      ctx.lineWidth = sz;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = hsl(p.hue, sat, lum, p.life * 0.8);
+      ctx.shadowBlur = sz * 4;
+      ctx.shadowColor = hsl(p.hue, 100, 70, p.life * 0.4);
+      ctx.stroke();
+    }
   }
   ctx.shadowBlur = 0;
+  ctx.lineCap = 'butt';
 
-  // Active key glow at bottom
+  // Ground glow at keyboard
   for (let i = 0; i < NUM_KEYS; i++) {
-    if (keys[i].brightness < 0.05) continue;
-    const x = (i + 0.5) / NUM_KEYS * W;
     const b = keys[i].brightness;
-    const grad = ctx.createRadialGradient(x, H * 0.85, 0, x, H * 0.85, 30 * b);
-    grad.addColorStop(0, hsl(keyHue(i), 100, 70, b * 0.5));
-    grad.addColorStop(1, hsl(keyHue(i), 100, 50, 0));
+    if (b < 0.05) continue;
+    const kl = keyLayout[i];
+    if (!kl) continue;
+    const cx = kl.x + kl.w / 2;
+    const h = pitchHue(i);
+    const grad = ctx.createRadialGradient(cx, kbTop, 0, cx, kbTop, 35 + b * 30);
+    grad.addColorStop(0, hsl(h, 100, 70, b * 0.45));
+    grad.addColorStop(0.5, hsl(h, 90, 55, b * 0.18));
+    grad.addColorStop(1, hsl(h, 80, 40, 0));
     ctx.fillStyle = grad;
-    ctx.fillRect(x - 40, H * 0.85 - 40, 80, 80);
+    ctx.fillRect(cx - 65, kbTop - 65, 130, 70);
   }
+
+  drawPianoKeyboard();
 }
 
 function renderRadial(now) {
-  // Trail
-  ctx.fillStyle = 'rgba(0,0,0,0.05)';
+  ctx.fillStyle = 'rgba(0,0,0,0.045)';
   ctx.fillRect(0, 0, W, H);
 
   const cx = W / 2, cy = H / 2;
   const maxR = Math.min(W, H) * 0.44;
 
-  // Center ring
-  ctx.beginPath();
-  ctx.arc(cx, cy, 38, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(255,255,255,0.06)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
+  // Concentric guide rings
+  for (let r = 80; r <= maxR; r += 80) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255,255,255,0.025)';
+    ctx.lineWidth = 0.5;
+    ctx.stroke();
+  }
 
-  // Active beams
+  // Key position dots on outer ring
+  for (let i = 0; i < NUM_KEYS; i++) {
+    const angle = Math.PI / 2 + (i / 87) * Math.PI * 2;
+    const dx = cx + Math.cos(angle) * maxR;
+    const dy = cy + Math.sin(angle) * maxR;
+    const b = keys[i].brightness;
+    ctx.beginPath();
+    ctx.arc(dx, dy, b > 0 ? 2.5 + b * 2 : 1, 0, Math.PI * 2);
+    ctx.fillStyle = b > 0 ? hsl(pitchHue(i), 90, 60, 0.3 + b * 0.7) : 'rgba(255,255,255,0.05)';
+    ctx.fill();
+  }
+
+  // Active beams with gradient
   for (let i = 0; i < NUM_KEYS; i++) {
     const b = keys[i].brightness;
-    if (b < 0.02) continue;
+    if (b < 0.03) continue;
     const angle = Math.PI / 2 + (i / 87) * Math.PI * 2;
-    const len = 40 + b * maxR * 0.9;
+    const len = 45 + b * maxR * 0.92;
     const cos = Math.cos(angle), sin = Math.sin(angle);
+    const h = pitchHue(i);
 
+    const grad = ctx.createLinearGradient(
+      cx + cos * 45, cy + sin * 45,
+      cx + cos * len, cy + sin * len
+    );
+    grad.addColorStop(0, hsl(h, 85, 60, b * 0.5));
+    grad.addColorStop(0.6, hsl(h, 90, 55, b * 0.3));
+    grad.addColorStop(1, hsl(h, 80, 50, 0));
     ctx.beginPath();
-    ctx.moveTo(cx + cos * 40, cy + sin * 40);
+    ctx.moveTo(cx + cos * 45, cy + sin * 45);
     ctx.lineTo(cx + cos * len, cy + sin * len);
-    ctx.lineWidth = 1.5 + b * 2;
-    ctx.strokeStyle = hsl(keyHue(i), 85, 60, b * 0.35);
-    ctx.shadowBlur = 8;
-    ctx.shadowColor = hsl(keyHue(i), 100, 65, b * 0.3);
+    ctx.lineWidth = 2 + b * 3.5;
+    ctx.strokeStyle = grad;
+    ctx.shadowBlur = 10 * b;
+    ctx.shadowColor = hsl(h, 100, 65, b * 0.4);
     ctx.stroke();
   }
   ctx.shadowBlur = 0;
@@ -540,90 +614,141 @@ function renderRadial(now) {
     p.life -= p.decay;
     if (p.life <= 0 || p.radius > maxR + 50) { rPulses.splice(i, 1); continue; }
 
+    const lw = (p.width || 3) + p.life * 2;
     ctx.beginPath();
     ctx.arc(cx, cy, p.radius, p.angle - p.arc / 2, p.angle + p.arc / 2);
-    ctx.lineWidth = 3 + p.life * 3;
-    ctx.strokeStyle = hsl(p.hue, 90, 65, p.life * 0.7);
-    ctx.shadowBlur = 10 * p.life;
-    ctx.shadowColor = hsl(p.hue, 100, 70, p.life * 0.4);
+    ctx.lineWidth = lw;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = hsl(p.hue, 90, 60, p.life * 0.8);
+    ctx.shadowBlur = 14 * p.life;
+    ctx.shadowColor = hsl(p.hue, 100, 65, p.life * 0.5);
     ctx.stroke();
+
+    if (lw > 3) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, p.radius, p.angle - p.arc * 0.3, p.angle + p.arc * 0.3);
+      ctx.lineWidth = lw * 0.3;
+      ctx.strokeStyle = hsl(p.hue, 40, 90, p.life * 0.6);
+      ctx.stroke();
+    }
   }
   ctx.shadowBlur = 0;
+  ctx.lineCap = 'butt';
+
+  // Center hub — glowing orb
+  let hubE = 0;
+  for (let i = 0; i < NUM_KEYS; i++) hubE += keys[i].brightness;
+  hubE = Math.min(hubE * 0.1, 1);
+  const hubR = 30 + hubE * 12;
+  const hubG = ctx.createRadialGradient(cx, cy, 0, cx, cy, hubR);
+  hubG.addColorStop(0, `rgba(200,210,255,${0.15 + hubE * 0.4})`);
+  hubG.addColorStop(0.4, `rgba(140,160,255,${0.08 + hubE * 0.2})`);
+  hubG.addColorStop(1, 'rgba(80,100,200,0)');
+  ctx.fillStyle = hubG;
+  ctx.beginPath();
+  ctx.arc(cx, cy, hubR, 0, Math.PI * 2);
+  ctx.fill();
 
   // Outer ring
   ctx.beginPath();
   ctx.arc(cx, cy, maxR, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(255,255,255,0.03)';
-  ctx.lineWidth = 1;
+  ctx.strokeStyle = `rgba(255,255,255,${0.03 + hubE * 0.03})`;
+  ctx.lineWidth = 0.8;
   ctx.stroke();
 }
 
 function renderAurora(now) {
-  ctx.fillStyle = 'rgba(0,0,0,0.04)';
+  ctx.fillStyle = 'rgba(0,0,0,0.035)';
   ctx.fillRect(0, 0, W, H);
 
   const t = now * 0.001;
-  let totalE = 0;
-  let hueAcc = 0;
 
-  // Energy map — which parts of keyboard are active
-  const zones = new Float32Array(16);
+  // Sparse star field
+  if (Math.random() < 0.04) {
+    ctx.fillStyle = `rgba(255,255,255,${0.08 + Math.random() * 0.15})`;
+    ctx.fillRect(Math.random() * W, Math.random() * H * 0.65, 1, 1);
+  }
+
+  // Energy analysis
+  let totalE = 0, hueAcc = 0;
+  const zones = new Float32Array(20);
   for (let i = 0; i < NUM_KEYS; i++) {
     const b = keys[i].brightness;
     if (b <= 0) continue;
     totalE += b;
-    hueAcc += keyHue(i) * b;
-    const zi = Math.floor(i / NUM_KEYS * 16);
-    zones[Math.min(zi, 15)] += b;
+    hueAcc += pitchHue(i) * b;
+    const zi = Math.floor(i / NUM_KEYS * 20);
+    zones[Math.min(zi, 19)] += b;
   }
-  const avgHue = totalE > 0 ? hueAcc / totalE : (t * 15) % 360;
-  const energy = 0.12 + Math.min(totalE * 0.2, 0.8);
+  const avgHue = totalE > 0 ? hueAcc / totalE : (t * 12) % 360;
+  const energy = 0.1 + Math.min(totalE * 0.18, 0.85);
 
-  // Layers
   const layers = [
-    {freq:0.007, sp:0.3, amp:90, hOff:0, yC:0.3, sat:80},
-    {freq:0.011, sp:-0.5, amp:65, hOff:40, yC:0.4, sat:85},
-    {freq:0.005, sp:0.2, amp:110, hOff:-30, yC:0.35, sat:75},
-    {freq:0.014, sp:-0.4, amp:50, hOff:60, yC:0.5, sat:90},
-    {freq:0.009, sp:0.55, amp:75, hOff:-50, yC:0.55, sat:80},
-    {freq:0.018, sp:-0.35, amp:45, hOff:80, yC:0.6, sat:85},
-    {freq:0.004, sp:0.15, amp:120, hOff:-70, yC:0.45, sat:70},
+    {freq:0.006, sp:0.25, amp:100, hOff:0,   yC:0.28, sat:80, lum:50},
+    {freq:0.009, sp:-0.4, amp:70,  hOff:35,  yC:0.35, sat:85, lum:48},
+    {freq:0.004, sp:0.15, amp:120, hOff:-25, yC:0.32, sat:75, lum:52},
+    {freq:0.013, sp:-0.35,amp:55,  hOff:55,  yC:0.42, sat:88, lum:46},
+    {freq:0.008, sp:0.5,  amp:80,  hOff:-45, yC:0.48, sat:82, lum:50},
+    {freq:0.016, sp:-0.3, amp:40,  hOff:70,  yC:0.55, sat:85, lum:45},
+    {freq:0.003, sp:0.12, amp:130, hOff:-60, yC:0.4,  sat:70, lum:55},
+    {freq:0.011, sp:0.45, amp:60,  hOff:90,  yC:0.6,  sat:80, lum:48},
   ];
 
   for (const L of layers) {
     ctx.beginPath();
     ctx.moveTo(-5, H + 5);
-    for (let x = -5; x <= W + 5; x += 4) {
+    for (let x = -5; x <= W + 5; x += 3) {
       const xr = x / W;
-      const zi = Math.floor(xr * 16);
-      const localE = energy + (zones[Math.min(zi, 15)] || 0) * 0.4;
+      const zi = Math.floor(xr * 20);
+      const localE = energy + (zones[Math.min(zi, 19)] || 0) * 0.5;
       const w1 = Math.sin(x * L.freq + t * L.sp) * L.amp * localE;
-      const w2 = Math.sin(x * L.freq * 1.6 + t * L.sp * 0.7 + 2) * L.amp * 0.4 * localE;
-      const y = H * L.yC + w1 + w2;
-      ctx.lineTo(x, y);
+      const w2 = Math.sin(x * L.freq * 1.7 + t * L.sp * 0.6 + 2.3) * L.amp * 0.35 * localE;
+      const w3 = Math.sin(x * L.freq * 0.5 + t * L.sp * 0.3 + 5.1) * L.amp * 0.2 * localE;
+      ctx.lineTo(x, H * L.yC + w1 + w2 + w3);
     }
     ctx.lineTo(W + 5, H + 5);
     ctx.closePath();
 
     const h = ((avgHue + L.hOff) % 360 + 360) % 360;
-    ctx.fillStyle = hsl(h, L.sat, 55, Math.min(energy * 0.18, 0.35));
+    const alpha = Math.min(energy * 0.16, 0.3);
+    const grad = ctx.createLinearGradient(0, H * L.yC - L.amp, 0, H * L.yC + L.amp);
+    grad.addColorStop(0, hsl(h, L.sat, L.lum, 0));
+    grad.addColorStop(0.3, hsl(h, L.sat, L.lum + 5, alpha * 0.6));
+    grad.addColorStop(0.5, hsl(h, L.sat + 5, L.lum + 10, alpha));
+    grad.addColorStop(0.7, hsl(h, L.sat, L.lum + 5, alpha * 0.6));
+    grad.addColorStop(1, hsl(h + 20, L.sat, L.lum, 0));
+    ctx.fillStyle = grad;
     ctx.fill();
   }
 
-  // Bright streaks for active keys
+  // Bright vertical curtains for active keys
   for (let i = 0; i < NUM_KEYS; i++) {
     const b = keys[i].brightness;
-    if (b < 0.1) continue;
+    if (b < 0.08) continue;
     const x = (i + 0.5) / NUM_KEYS * W;
-    const grad = ctx.createLinearGradient(x, 0, x, H);
-    const h = keyHue(i);
-    grad.addColorStop(0, hsl(h, 90, 60, 0));
-    grad.addColorStop(0.3, hsl(h, 90, 65, b * 0.15));
-    grad.addColorStop(0.5, hsl(h, 95, 70, b * 0.25));
-    grad.addColorStop(0.7, hsl(h, 90, 65, b * 0.15));
-    grad.addColorStop(1, hsl(h, 90, 60, 0));
-    ctx.fillStyle = grad;
-    ctx.fillRect(x - 8 - b * 15, 0, 16 + b * 30, H);
+    const h = pitchHue(i);
+    const curtainW = 10 + b * 25;
+
+    const cGrad = ctx.createLinearGradient(x, 0, x, H);
+    cGrad.addColorStop(0, hsl(h, 90, 60, 0));
+    cGrad.addColorStop(0.15, hsl(h, 85, 60, b * 0.12));
+    cGrad.addColorStop(0.35, hsl(h, 90, 65, b * 0.25));
+    cGrad.addColorStop(0.5, hsl(h, 95, 70, b * 0.3));
+    cGrad.addColorStop(0.65, hsl(h, 90, 65, b * 0.25));
+    cGrad.addColorStop(0.85, hsl(h, 85, 60, b * 0.12));
+    cGrad.addColorStop(1, hsl(h, 90, 60, 0));
+    ctx.fillStyle = cGrad;
+    ctx.fillRect(x - curtainW / 2, 0, curtainW, H);
+
+    const coreW = Math.max(curtainW * 0.2, 2);
+    const coreG = ctx.createLinearGradient(x, 0, x, H);
+    coreG.addColorStop(0, hsl(h, 40, 90, 0));
+    coreG.addColorStop(0.3, hsl(h, 40, 90, b * 0.2));
+    coreG.addColorStop(0.5, hsl(h, 30, 95, b * 0.3));
+    coreG.addColorStop(0.7, hsl(h, 40, 90, b * 0.2));
+    coreG.addColorStop(1, hsl(h, 40, 90, 0));
+    ctx.fillStyle = coreG;
+    ctx.fillRect(x - coreW / 2, 0, coreW, H);
   }
 }
 
